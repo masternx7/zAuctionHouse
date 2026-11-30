@@ -121,6 +121,9 @@ repositories {
 }
 
 dependencies {
+    // Use the adjacent DialogEngine checkout by default. CI can supply a jar explicitly.
+    compileOnly(files(providers.gradleProperty("dialogEngineJar")
+        .orElse("../dialog-engine/build/libs/dialog-engine-0.8.3.jar")))
     api(projects.api)
     api(projects.hooks)
     implementation("dev.faststats.metrics:bukkit:0.29.4")

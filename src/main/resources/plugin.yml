@@ -10,6 +10,7 @@ depend:
   - zMenu
   - PlaceholderAPI
 softdepend:
+  - DialogEngine
   - ItemsAdder
   - Nexo
   - Oraxen

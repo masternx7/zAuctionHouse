@@ -59,7 +59,9 @@ import fr.maxlego08.zauctionhouse.utils.Metrics;
 import fr.maxlego08.zauctionhouse.utils.VersionChecker;
 import fr.maxlego08.zauctionhouse.utils.documentation.DocumentationGenerator;
 import fr.maxlego08.zauctionhouse.utils.yaml.YamlUpdater;
+import fr.maxlego08.zauctionhouse.dialog.AuctionHouseDialog;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.ServicePriority;
@@ -81,6 +83,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 
 public class ZAuctionPlugin extends JavaPlugin implements AuctionPlugin {
+
+    private AuctionHouseDialog auctionHouseDialog;
 
     private final StorageManager storageManager = new ZStorageManager(this);
     private final Configuration configuration = new MainConfiguration(this);
@@ -331,6 +335,10 @@ public class ZAuctionPlugin extends JavaPlugin implements AuctionPlugin {
                     + "listings whose content could not be read.", exception);
             Bukkit.getPluginManager().disablePlugin(this);
             return;
+        }
+
+        if (getServer().getPluginManager().isPluginEnabled("DialogEngine")) {
+            this.auctionHouseDialog = new AuctionHouseDialog(this);
         }
 
         this.maintenanceScheduler.start();
@@ -766,6 +774,11 @@ public class ZAuctionPlugin extends JavaPlugin implements AuctionPlugin {
     @Override
     public Placeholder getPlaceholder() {
         return this.placeholder;
+    }
+
+    public boolean openAuctionDialog(Player player, int page) {
+        return auctionHouseDialog != null && getServer().getPluginManager().isPluginEnabled("DialogEngine")
+                && auctionHouseDialog.open(player, page);
     }
 
     public ChatSearchListener getChatSearchListener() {

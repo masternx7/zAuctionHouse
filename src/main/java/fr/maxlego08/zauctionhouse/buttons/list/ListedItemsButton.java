@@ -122,26 +122,30 @@ public class ListedItemsButton extends PaginateButton {
             // Container previews do not reserve the listing.
             if (openContainerPreview(player, event, item)) return;
 
-            if (item.getSellerUniqueId().equals(player.getUniqueId())) {
-
-                // Remove item
-                if (this.plugin.getConfiguration().getActions().listed().openConfirmInventory()) {
-
-                    var isMultipleAuctionItem = item instanceof AuctionItem auctionItem && auctionItem.getItemStacks().size() > 1;
-                    openConfirmation(player, item, isMultipleAuctionItem ? Inventories.REMOVE_INVENTORY_CONFIRM : Inventories.REMOVE_CONFIRM, ItemStatus.IS_REMOVE_CONFIRM, false);
-                } else {
-
-                    manager.getRemoveService().removeListedItem(player, item);
-                }
-            } else {
-
-                // Purchase items
-                var isMultipleAuctionItem = item instanceof AuctionItem auctionItem && auctionItem.getItemStacks().size() > 1;
-                var inventories = isMultipleAuctionItem ? Inventories.PURCHASE_INVENTORY_CONFIRM : Inventories.PURCHASE_CONFIRM;
-
-                processPurchase(player, inventoryEngine, slot, item, itemStack, inventories);
-            }
+            actOnListing(player, item, inventoryEngine, slot, itemStack, null);
         };
+    }
+
+    public void openFromDialog(Player player, Item item, Runnable returnToDialog) {
+        actOnListing(player, item, null, -1, null, returnToDialog);
+    }
+
+    private void actOnListing(Player player, Item item, InventoryEngine inventoryEngine, int slot,
+                              ItemStack itemStack, Runnable returnToDialog) {
+        var manager = this.plugin.getAuctionManager();
+        int page = inventoryEngine == null ? manager.getCache(player).get(PlayerCacheKey.CURRENT_PAGE) : inventoryEngine.getPage();
+        boolean multiple = item instanceof AuctionItem auctionItem && auctionItem.getItemStacks().size() > 1;
+        if (item.getSellerUniqueId().equals(player.getUniqueId())) {
+            if (this.plugin.getConfiguration().getActions().listed().openConfirmInventory()) {
+                Inventories confirmation = multiple ? Inventories.REMOVE_INVENTORY_CONFIRM : Inventories.REMOVE_CONFIRM;
+                openConfirmation(player, item, confirmation, ItemStatus.IS_REMOVE_CONFIRM, false, page, returnToDialog);
+            } else {
+                manager.getRemoveService().removeListedItem(player, item);
+            }
+        } else {
+            Inventories confirmation = multiple ? Inventories.PURCHASE_INVENTORY_CONFIRM : Inventories.PURCHASE_CONFIRM;
+            processPurchase(player, inventoryEngine, slot, item, itemStack, confirmation, page, returnToDialog);
+        }
     }
 
     /**
@@ -203,13 +207,13 @@ public class ListedItemsButton extends PaginateButton {
      * @param confirmStatus     statut de confirmation a poser sur l'annonce
      * @param refreshSpectators {@code true} pour retirer l'annonce des HDV deja ouverts des autres joueurs
      */
-    private void openConfirmation(Player player, Item item, Inventories inventories, ItemStatus confirmStatus, boolean refreshSpectators) {
+    private void openConfirmation(Player player, Item item, Inventories inventories, ItemStatus confirmStatus, boolean refreshSpectators, int page, Runnable returnToDialog) {
 
         var scheduler = this.plugin.getScheduler();
         if (!scheduler.isOwnedByCurrentRegion(player)) {
             // Une implementation tierce d'AuctionEconomy peut rendre un has() reellement
             // asynchrone : on se re-confine avant de toucher aux caches et a la GUI.
-            scheduler.runAtEntity(player, wrappedTask -> openConfirmation(player, item, inventories, confirmStatus, refreshSpectators));
+            scheduler.runAtEntity(player, wrappedTask -> openConfirmation(player, item, inventories, confirmStatus, refreshSpectators, page, returnToDialog));
             return;
         }
 
@@ -223,7 +227,8 @@ public class ListedItemsButton extends PaginateButton {
         if (item.getStatus() != ItemStatus.AVAILABLE) {
             cache.set(PlayerCacheKey.PURCHASE_ITEM, false);
             manager.clearPlayerCache(player, PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SEARCH);
-            inventoryManager.updateInventory(player);
+            if (returnToDialog == null) inventoryManager.updateInventory(player);
+            else returnToDialog.run();
             return;
         }
 
@@ -232,12 +237,13 @@ public class ListedItemsButton extends PaginateButton {
         if (!item.tryReserve(confirmStatus, player.getUniqueId())) {
             cache.set(PlayerCacheKey.PURCHASE_ITEM, false);
             manager.clearPlayerCache(player, PlayerCacheKey.ITEMS_LISTED, PlayerCacheKey.ITEMS_SEARCH);
-            inventoryManager.updateInventory(player);
+            if (returnToDialog == null) inventoryManager.updateInventory(player);
+            else returnToDialog.run();
             return;
         }
 
         cache.set(PlayerCacheKey.ITEM_SHOW, item);
-        cache.set(PlayerCacheKey.CURRENT_PAGE, inventoryManager.getPage(player));
+        cache.set(PlayerCacheKey.CURRENT_PAGE, page);
 
         // Le garde anti-double-clic n'est relache qu'APRES l'engagement, jamais avant.
         cache.set(PlayerCacheKey.PURCHASE_ITEM, false);
@@ -273,14 +279,17 @@ public class ListedItemsButton extends PaginateButton {
      * @param item            the item to purchase
      * @param itemStack       the item stack of the item
      */
-    private void processPurchase(Player player, InventoryEngine inventoryEngine, int slot, Item item, ItemStack itemStack, Inventories inventories) {
+    private void processPurchase(Player player, InventoryEngine inventoryEngine, int slot, Item item, ItemStack itemStack, Inventories inventories, int page, Runnable returnToDialog) {
 
         var configuration = this.plugin.getConfiguration();
         var actionConfiguration = configuration.getActions().purchased();
         var manager = this.plugin.getAuctionManager();
         var cache = manager.getCache(player);
 
-        if (cache.get(PlayerCacheKey.PURCHASE_ITEM)) return;
+        if (cache.get(PlayerCacheKey.PURCHASE_ITEM)) {
+            if (returnToDialog != null) returnToDialog.run();
+            return;
+        }
 
         cache.set(PlayerCacheKey.PURCHASE_ITEM, true);
 
@@ -318,7 +327,7 @@ public class ListedItemsButton extends PaginateButton {
 
                 actionConfiguration.noMoneySound().play(player);
 
-                if (actionConfiguration.noMoney().enable()) {
+                if (inventoryEngine != null && actionConfiguration.noMoney().enable()) {
                     var spigotInventory = inventoryEngine.getSpigotInventory();
                     spigotInventory.setItem(slot, actionConfiguration.noMoney().menuItemStack().build(player));
                     this.plugin.getScheduler().runLater(() -> {
@@ -330,10 +339,11 @@ public class ListedItemsButton extends PaginateButton {
                 }
 
                 cache.set(PlayerCacheKey.PURCHASE_ITEM, false);
+                if (returnToDialog != null) this.plugin.getScheduler().runAtEntity(player, task -> returnToDialog.run());
                 return;
             }
 
-            openConfirmation(player, item, inventories, ItemStatus.IS_PURCHASE_CONFIRM, true);
+            openConfirmation(player, item, inventories, ItemStatus.IS_PURCHASE_CONFIRM, true, page, returnToDialog);
         });
     }
 

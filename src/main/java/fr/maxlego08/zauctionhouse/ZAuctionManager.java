@@ -160,8 +160,11 @@ public class ZAuctionManager extends ZUtils implements AuctionManager {
     }
 
     private void openFinalAuctionPage(Player player, int page) {
-        var inventoriesLoader = this.plugin.getInventoriesLoader();
-        inventoriesLoader.openInventory(player, Inventories.AUCTION, page);
+        this.plugin.getScheduler().runAtEntity(player, task -> {
+            if (!player.isOnline()) return;
+            if (this.plugin instanceof ZAuctionPlugin zAuction && zAuction.openAuctionDialog(player, page)) return;
+            this.plugin.getInventoriesLoader().openInventory(player, Inventories.AUCTION, page);
+        });
     }
 
     /**
