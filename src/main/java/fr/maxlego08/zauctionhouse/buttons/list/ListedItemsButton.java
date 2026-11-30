@@ -3,6 +3,7 @@ package fr.maxlego08.zauctionhouse.buttons.list;
 import fr.maxlego08.menu.api.button.PaginateButton;
 import fr.maxlego08.menu.api.engine.InventoryEngine;
 import fr.maxlego08.menu.api.utils.Placeholders;
+import fr.maxlego08.zauctionhouse.ZAuctionPlugin;
 import fr.maxlego08.zauctionhouse.api.AuctionManager;
 import fr.maxlego08.zauctionhouse.api.AuctionPlugin;
 import fr.maxlego08.zauctionhouse.api.cache.PlayerCacheKey;
@@ -252,7 +253,11 @@ public class ListedItemsButton extends PaginateButton {
             manager.updateListedItems(item, false, player);
         }
 
-        this.plugin.getInventoriesLoader().openInventory(player, inventories);
+        if (returnToDialog != null && this.plugin instanceof ZAuctionPlugin auction) {
+            auction.openAuctionDialogChild(player, inventories);
+        } else {
+            this.plugin.getInventoriesLoader().openInventory(player, inventories);
+        }
 
         // Diffusion APRES l'engagement local : un echec de transport ne doit plus empecher
         // l'ouverture de la GUI. Rendre cet echec bloquant est C-028 (chantier 7).

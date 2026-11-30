@@ -5,6 +5,9 @@ import ai.resourcepack.dialogs.api.DialogContainer;
 import ai.resourcepack.dialogs.api.DialogEngine;
 import ai.resourcepack.dialogs.api.DialogEngineAPI;
 import ai.resourcepack.dialogs.api.event.DialogOpenEvent;
+import fr.maxlego08.menu.api.engine.InventoryEngine;
+import fr.maxlego08.menu.api.event.FastEvent;
+import fr.maxlego08.menu.api.event.events.PlayerOpenInventoryEvent;
 import fr.maxlego08.zauctionhouse.ZAuctionPlugin;
 import fr.maxlego08.zauctionhouse.api.cache.PlayerCacheKey;
 import fr.maxlego08.zauctionhouse.api.inventories.Inventories;
@@ -14,7 +17,6 @@ import fr.maxlego08.zauctionhouse.api.utils.Permission;
 import fr.maxlego08.zauctionhouse.buttons.list.ListedItemsButton;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -22,22 +24,25 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
+import java.math.BigDecimal;
 import java.text.BreakIterator;
+import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 public final class AuctionHouseDialog implements Listener {
 
     public static final String ID = "menu2:ah";
     private static final int PAGE_SIZE = 20;
-    private static final Pattern HEX_COLOR = Pattern.compile("[&§]#[0-9a-fA-F]{6}");
+    private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
 
     private final ZAuctionPlugin plugin;
     private final DialogEngineAPI dialogs;
     private final ListedItemsButton listingActions;
+    private final Map<UUID, Boolean> returning = new ConcurrentHashMap<>();
     private final Map<UUID, View> views = new ConcurrentHashMap<>();
 
     public AuctionHouseDialog(ZAuctionPlugin plugin) {
@@ -50,10 +55,50 @@ public final class AuctionHouseDialog implements Listener {
         dialogs.registerContainer(plugin, "zah_preview", container(PAGE_SIZE));
         dialogs.registerAction(plugin, "zauction:ah", this::click);
         Bukkit.getPluginManager().registerEvents(this, plugin);
+        plugin.getInventoriesLoader().getInventoryManager().registerFastEvent(plugin, new FastEvent() {
+            @Override
+            public void onPlayerOpenInventory(PlayerOpenInventoryEvent event) {
+                onMarketInventoryOpen(event);
+            }
+        });
     }
 
     public boolean open(Player player, int page) {
-        return dialogs.canOpen(player, ID) && dialogs.open(player, ID, Map.of("zah_page", Integer.toString(page)));
+        if (!available(player)) return false;
+        if (player.getOpenInventory().getTopInventory().getHolder() instanceof InventoryEngine) {
+            player.closeInventory();
+        }
+        return dialogs.open(player, ID, Map.of("zah_page", Integer.toString(page)));
+    }
+
+    public boolean available(Player player) {
+        return player.isOnline() && canUse(player) && dialogs.canOpen(player, ID);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onMarketInventoryOpen(PlayerOpenInventoryEvent event) {
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        if (event.isCancelled() || Boolean.TRUE.equals(returning.get(id))
+                || event.getInventory().getPlugin() != plugin || !available(player)) return;
+        var manager = plugin.getInventoriesLoader().getInventoryManager();
+        if (!Inventories.AUCTION.getFileName().equals(event.getInventory().getFileName())) return;
+
+        event.setCancelled(true);
+        if (returning.putIfAbsent(id, false) != null) return;
+        int page = plugin.getAuctionManager().getCache(player).get(PlayerCacheKey.CURRENT_PAGE, event.getPage());
+        var target = event.getInventory();
+        var history = new ArrayList<>(event.getOldInventories());
+        plugin.getScheduler().runAtEntityLater(player, () -> {
+            try {
+                if (!open(player, page) && player.isOnline() && !plugin.isShuttingDown()) {
+                    returning.put(id, true);
+                    manager.openInventory(player, target, page, history);
+                }
+            } finally {
+                returning.remove(id);
+            }
+        }, () -> returning.remove(id), 1L);
     }
 
     private DialogContainer container(int slot) {
@@ -98,14 +143,20 @@ public final class AuctionHouseDialog implements Listener {
         Item selected = null;
         ItemStack selectedStack = null;
 
+        var compactPrice = NumberFormat.getCompactNumberInstance(Locale.US, NumberFormat.Style.SHORT);
+        compactPrice.setMaximumFractionDigits(1);
+        compactPrice.setMinimumFractionDigits(1);
         for (int slot = 0; slot < PAGE_SIZE; slot++) {
             values.remove("zah_slot_" + slot);
+            String priceKey = "zah_listing_price_" + slot;
+            values.put(priceKey, "");
             if (slot >= items.size()) continue;
             Item item = items.get(slot);
             ItemStack stack = item.buildItemStack(player);
             if (stack == null || stack.getType().isAir()) continue;
             slots[slot] = display(stack);
             values.put("zah_slot_" + slot, Integer.toString(item.getId()));
+            values.put(priceKey, formatListingPrice(item.getPrice(), compactPrice));
             if (selected == null || item.getId() == selectedId) {
                 selected = item;
                 selectedStack = stack;
@@ -114,6 +165,8 @@ public final class AuctionHouseDialog implements Listener {
 
         values.put("zah_page", Integer.toString(page));
         values.put("zah_pages", Integer.toString(pages));
+        values.put("zah_page_label", page + " / " + pages);
+        cache.set(PlayerCacheKey.CURRENT_PAGE, page);
         String query = cache.get(PlayerCacheKey.SEARCH_QUERY, "");
         values.put("zah_search", query.isBlank() ? "Search" : dialogs.escape(shortText(query, 15)));
         var sortConfig = plugin.getConfiguration().getSort();
@@ -140,7 +193,7 @@ public final class AuctionHouseDialog implements Listener {
             values.put("zah_name", dialogs.escape(shortText(itemName(selectedStack), 18)));
             values.put("zah_count", "x" + selectedStack.getAmount());
             values.put("zah_seller", dialogs.escape(selected.getSellerName()));
-            values.put("zah_price", dialogs.escape(plainPrice(selected.getFormattedPrice())));
+            values.put("zah_price", selected.getPrice().stripTrailingZeros().toPlainString());
             values.put("zah_time", remainingTime(selected));
             values.put("zah_buy", selected.getSellerUniqueId().equals(player.getUniqueId()) ? "Remove listing" : "Buy");
         }
@@ -150,6 +203,7 @@ public final class AuctionHouseDialog implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         views.remove(event.getPlayer().getUniqueId());
+        returning.remove(event.getPlayer().getUniqueId());
     }
 
     private void click(ClickContext context, String argument) {
@@ -198,7 +252,7 @@ public final class AuctionHouseDialog implements Listener {
             }
             case "mine" -> {
                 context.close();
-                plugin.getInventoriesLoader().openInventory(player, Inventories.SELLING_ITEMS);
+                plugin.openAuctionDialogChild(player, Inventories.SELLING_ITEMS);
             }
             case "buy" -> {
                 int id = number(context.get("zah_selected"), -1);
@@ -232,6 +286,11 @@ public final class AuctionHouseDialog implements Listener {
         return !plugin.isShuttingDown() && player.hasPermission(Permission.ZAUCTIONHOUSE_USE.asPermission());
     }
 
+    private static String formatListingPrice(BigDecimal price, NumberFormat compactPrice) {
+        if (price.abs().compareTo(THOUSAND) < 0) return price.stripTrailingZeros().toPlainString();
+        return compactPrice.format(price).replaceFirst("\\.0(?=[A-Z]$)", "");
+    }
+
     private static String itemName(ItemStack stack) {
         var meta = stack.getItemMeta();
         if (meta != null) {
@@ -241,18 +300,14 @@ public final class AuctionHouseDialog implements Listener {
         return stack.getType().name().toLowerCase(Locale.ROOT).replace('_', ' ');
     }
 
-    private static String plainPrice(String price) {
-        return ChatColor.stripColor(ChatColor.translateAlternateColorCodes('&', HEX_COLOR.matcher(price).replaceAll(""))).strip();
-    }
-
     private static String remainingTime(Item item) {
         long expires = item.getExpiredAt().getTime();
-        if (expires == 0) return "ไม่หมดอายุ";
+        if (expires == 0) return "Never";
         long seconds = Math.max(0, (expires - System.currentTimeMillis() + 999) / 1000);
-        if (seconds >= 86_400) return seconds / 86_400 + " วัน " + seconds / 3600 % 24 + " ชม.";
-        if (seconds >= 3600) return seconds / 3600 + " ชม. " + seconds / 60 % 60 + " นาที";
-        if (seconds >= 60) return seconds / 60 + " นาที " + seconds % 60 + " วิ.";
-        return seconds + " วินาที";
+        if (seconds >= 86_400) return seconds / 86_400 + "d " + seconds / 3600 % 24 + "h";
+        if (seconds >= 3600) return seconds / 3600 + "h " + seconds / 60 % 60 + "m";
+        if (seconds >= 60) return seconds / 60 + "m " + seconds % 60 + "s";
+        return seconds + "s";
     }
 
     private static String shortText(String text, int limit) {

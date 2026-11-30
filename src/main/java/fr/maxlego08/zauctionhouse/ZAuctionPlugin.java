@@ -7,6 +7,7 @@ import fr.maxlego08.sarah.database.DatabaseType;
 import fr.maxlego08.zauctionhouse.api.AuctionManager;
 import fr.maxlego08.zauctionhouse.api.AuctionPlugin;
 import fr.maxlego08.zauctionhouse.api.InventoriesLoader;
+import fr.maxlego08.zauctionhouse.api.inventories.Inventories;
 import fr.maxlego08.zauctionhouse.api.category.CategoryManager;
 import fr.maxlego08.zauctionhouse.api.cluster.AuctionClusterBridge;
 import fr.maxlego08.zauctionhouse.api.command.CommandManager;
@@ -104,7 +105,7 @@ public class ZAuctionPlugin extends JavaPlugin implements AuctionPlugin {
     private final MessageHelper messageHelper = new MessageHelper();
     private final ZMaintenanceScheduler maintenanceScheduler = new ZMaintenanceScheduler(this);
     private LocaleHelper localeHelper;
-    private InventoriesLoader inventoriesLoader;
+    private ZInventoriesLoader inventoriesLoader;
     private ChatSearchListener chatSearchListener;
     private BroadcastService broadcastService;
     private DiscordWebhookService discordWebhookService;
@@ -386,6 +387,7 @@ public class ZAuctionPlugin extends JavaPlugin implements AuctionPlugin {
         if (this.inventoriesLoader != null) {
             try {
                 this.inventoriesLoader.getButtonManager().unregisters(this);
+                this.inventoriesLoader.getInventoryManager().unregisterListener(this);
                 this.inventoriesLoader.getInventoryManager().deleteInventories(this);
             } catch (Exception exception) {
                 getLogger().log(Level.WARNING, "Failed to unregister auction menus", exception);
@@ -779,6 +781,15 @@ public class ZAuctionPlugin extends JavaPlugin implements AuctionPlugin {
     public boolean openAuctionDialog(Player player, int page) {
         return auctionHouseDialog != null && getServer().getPluginManager().isPluginEnabled("DialogEngine")
                 && auctionHouseDialog.open(player, page);
+    }
+
+    public boolean canOpenAuctionDialog(Player player) {
+        return auctionHouseDialog != null && getServer().getPluginManager().isPluginEnabled("DialogEngine")
+                && auctionHouseDialog.available(player);
+    }
+
+    public void openAuctionDialogChild(Player player, Inventories inventory) {
+        inventoriesLoader.openFromMarketDialog(player, inventory);
     }
 
     public ChatSearchListener getChatSearchListener() {

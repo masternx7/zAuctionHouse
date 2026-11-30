@@ -19,7 +19,9 @@ import fr.maxlego08.zauctionhouse.api.services.result.RemoveResult;
 import fr.maxlego08.zauctionhouse.api.storage.StaleItemException;
 import org.bukkit.entity.Player;
 
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,6 +32,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
 
     private final AuctionPlugin plugin;
     private final ZAuctionManager manager;
+    private final Set<Integer> pendingListedRemovals = ConcurrentHashMap.newKeySet();
 
     public RemoveService(AuctionPlugin plugin, ZAuctionManager manager) {
         this.plugin = plugin;
@@ -48,7 +51,20 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
      *                         appel (clic direct, API) exige AVAILABLE.
      */
     public CompletableFuture<RemoveResult> removeListedItem(Player player, Item item, boolean fromConfirmation) {
+        int id = item.getId();
+        if (!pendingListedRemovals.add(id)) {
+            return CompletableFuture.completedFuture(RemoveResult.failure("Removal already in progress", RemoveFailReason.LOCK_FAILED));
+        }
+        try {
+            return removeListedOnce(player, item, fromConfirmation)
+                    .whenComplete((result, error) -> pendingListedRemovals.remove(id));
+        } catch (RuntimeException | Error error) {
+            pendingListedRemovals.remove(id);
+            throw error;
+        }
+    }
 
+    private CompletableFuture<RemoveResult> removeListedOnce(Player player, Item item, boolean fromConfirmation) {
         var event = new AuctionPreRemoveListedItemEvent(item, player);
         if (!event.callEvent()) {
             return CompletableFuture.completedFuture(RemoveResult.failure("Event cancelled", RemoveFailReason.EVENT_CANCELLED));

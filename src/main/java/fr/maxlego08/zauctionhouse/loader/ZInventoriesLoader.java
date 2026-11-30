@@ -2,6 +2,7 @@ package fr.maxlego08.zauctionhouse.loader;
 
 import fr.maxlego08.menu.api.ButtonManager;
 import fr.maxlego08.menu.api.InventoryManager;
+import fr.maxlego08.menu.api.engine.InventoryEngine;
 import fr.maxlego08.menu.api.exceptions.InventoryException;
 import fr.maxlego08.menu.api.loader.NoneLoader;
 import fr.maxlego08.menu.api.pattern.PatternManager;
@@ -275,8 +276,16 @@ public class ZInventoriesLoader extends ZUtils implements InventoriesLoader {
         this.openInventory(player, inventories, page, true);
     }
 
+    public void openFromMarketDialog(Player player, Inventories target) {
+        openInventory(player, target, 1, false, true);
+    }
+
     @Override
     public void openInventory(Player player, Inventories inventories, int page, boolean useOldInventories) {
+        openInventory(player, inventories, page, useOldInventories, false);
+    }
+
+    private void openInventory(Player player, Inventories inventories, int page, boolean useOldInventories, boolean fromDialog) {
         long start = this.performanceDebug.start();
 
         var optional = this.inventoryManager.getInventory(this.plugin, inventories.getFileName());
@@ -288,6 +297,21 @@ public class ZInventoriesLoader extends ZUtils implements InventoriesLoader {
 
         var inventory = optional.get();
         this.plugin.getScheduler().runAtEntity(player, w -> {
+            if (!player.isOnline()) return;
+            boolean rootlessPlayerMenu = useOldInventories
+                    && !(player.getOpenInventory().getTopInventory().getHolder() instanceof InventoryEngine)
+                    && switch (inventories) {
+                        case SELLING_ITEMS, EXPIRED_ITEMS, PURCHASED_ITEMS, HISTORY -> true;
+                        default -> false;
+                    };
+            if ((fromDialog || rootlessPlayerMenu) && this.plugin instanceof ZAuctionPlugin auction
+                    && auction.canOpenAuctionDialog(player)) {
+                var market = this.inventoryManager.getInventory(this.plugin, Inventories.AUCTION.getFileName());
+                if (market.isPresent()) {
+                    this.inventoryManager.openInventory(player, inventory, page, market.get());
+                    return;
+                }
+            }
             if (useOldInventories) this.inventoryManager.openInventoryWithOldInventories(player, inventory, page);
             else this.inventoryManager.openInventory(player, inventory, page);
         });
