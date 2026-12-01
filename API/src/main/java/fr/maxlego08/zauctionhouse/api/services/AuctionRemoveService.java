@@ -39,6 +39,11 @@ public interface AuctionRemoveService {
      */
     CompletableFuture<RemoveResult> removeSellingItem(Player player, Item item);
 
+    /** Removes a selling item, optionally suppressing the standard inventory UI updates. */
+    default CompletableFuture<RemoveResult> removeSellingItem(Player player, Item item, boolean updatePlayer) {
+        return removeSellingItem(player, item);
+    }
+
     /**
      * Removes an expired item and returns it to the player's inventory.
      * <p>
@@ -50,6 +55,11 @@ public interface AuctionRemoveService {
      * @return a future containing the result of the remove operation
      */
     CompletableFuture<RemoveResult> removeExpiredItem(Player player, Item item);
+
+    /** Claims an expired item, optionally suppressing the standard inventory UI updates. */
+    default CompletableFuture<RemoveResult> removeExpiredItem(Player player, Item item, boolean updatePlayer) {
+        return removeExpiredItem(player, item);
+    }
 
     /**
      * Removes a purchased item and delivers it to the player's inventory.

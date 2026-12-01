@@ -117,6 +117,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
         return removeSellingItem(player, item, true);
     }
 
+    @Override
     public CompletableFuture<RemoveResult> removeSellingItem(Player player, Item item, boolean updatePlayer) {
 
         var event = new AuctionPreRemoveListedItemEvent(item, player);
@@ -158,6 +159,7 @@ public class RemoveService extends AuctionService implements AuctionRemoveServic
         return removeExpiredItem(player, item, true);
     }
 
+    @Override
     public CompletableFuture<RemoveResult> removeExpiredItem(Player player, Item item, boolean updatePlayer) {
 
         var event = new AuctionPreRemoveExpiredItemEvent(item, player);
